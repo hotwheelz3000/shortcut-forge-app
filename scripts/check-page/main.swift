@@ -1,6 +1,6 @@
 // Loads the builder page in WebKit (the iPhone's web engine) with the app's own
 // PageFiles.swift, then builds the sample, signs it with a stand-in, and decompiles
-// it back. Run by the Build IPA workflow; see the "Check the page" step.
+// it back, stops an endless loop, and undoes a paste. Run by the Build IPA workflow; see the "Check the page" step.
 import AppKit
 @preconcurrency import WebKit
 
@@ -27,6 +27,18 @@ await wait(() => msg().textContent.startsWith('decompiled'), 'Decompile failed')
 const second = msg().textContent;
 document.querySelector('#do-build').click();
 await wait(() => msg().textContent === first, 'Rebuild failed');
+const before = document.querySelector('#editor textarea').value;
+window.forgePaste('while True: pass');
+document.querySelector('#do-build').click();
+await wait(() => document.querySelector('#do-build').textContent === 'Stop', 'Stop button missing');
+document.querySelector('#do-build').click();
+await wait(() => msg().textContent.startsWith('stopped'), 'Stop failed');
+await wait(() => document.querySelector('#status span').textContent === 'ready', 'Python did not restart');
+document.querySelector('#undo').click();
+if (document.querySelector('#editor textarea').value !== before) { throw new Error('Undo failed'); }
+document.querySelector('#do-build').click();
+await wait(() => msg().textContent === first, 'Build after Stop failed');
+if (!document.querySelector('#list .row')) { throw new Error('Saved list is empty'); }
 await document.fonts.ready;
 return first + ' / ' + second;
 """

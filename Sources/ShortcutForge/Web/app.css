@@ -101,3 +101,17 @@ article pre code { font-size: 12.5px; line-height: 19px; color: var(--cream); }
 article table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 15px; overflow-wrap: normal; }
 article td, article th { border-bottom: 1px solid var(--line); padding: 8px 12px 8px 0; text-align: left; vertical-align: top; }
 .stats span { white-space: nowrap; }
+
+.small { height: 41px; padding: 0 12px; background: none; border: 1px solid #45423a; border-radius: 4px; color: var(--muted); font-weight: 700; font-size: 15px; flex: none; }
+.small:active { background: #2b2a24; }
+.gold { flex: none; min-width: 72px; }
+.row { display: flex; align-items: center; gap: 10px; padding-right: 10px; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: 0; }
+.open { flex: 1; min-width: 0; padding: 13px 0 13px 16px; background: none; border: 0; text-align: left; }
+.open > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open em { font: 13px/20px var(--mono); color: var(--muted); }
+.open em:empty { display: none; }
+.open small { font: 13px/20px var(--mono); color: var(--dim); }
+.open:active { background: #2b2a24; }
+.delete.sure { color: var(--red); border-color: var(--red); }
+#none { margin: 0; padding: 20px 16px; color: var(--muted); }

@@ -1,7 +1,6 @@
-// The builder page. Python (Pyodide) and unqforge run here, on the phone. The app
-// around it (WebViewController.swift) does what a page can't: paste, share files,
-// call the signing service and read iCloud links.
-import { loadPyodide } from './pyodide/pyodide.mjs';
+// The builder page. Python and unqforge run on the phone, in python-worker.js. The
+// app around it (WebViewController.swift) does what a page can't: paste, share and
+// keep files, call the signing service and read iCloud links.
 import { marked } from './marked.esm.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -57,18 +56,53 @@ function render() {
   gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
 }
 
-function setCode(text) {
-  // Non-breaking spaces sneak in when code is copied from a chat or a web page.
-  area.value = text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+const cleaned = (text) => text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+
+// What's open: the code, its name, and its entry in Saved (null until it's built).
+let openId = null;
+const current = () => ({ code: area.value, name: $('#name').value, id: openId });
+
+function put({ code, name, id }) {
+  area.value = code;
+  $('#name').value = name;
+  openId = id;
   $('#editor').scrollTo(0, 0);
   edited();
 }
+
+// Paste, Decompile and Saved replace everything, so they keep what was there.
+// Undo swaps the two, so a second tap goes forward again.
+let other = null;
+
+function replaceWith(next) {
+  const before = current();
+  if (before.code === next.code) {
+    put(next);
+    return;
+  }
+  other = before;
+  put(next);
+  const undo = $('#undo');
+  undo.textContent = 'Undo';
+  undo.hidden = false;
+}
+
+$('#undo').addEventListener('click', () => {
+  const next = other;
+  other = current();
+  put(next);
+  const undo = $('#undo');
+  const undone = undo.textContent === 'Undo';
+  undo.textContent = undone ? 'Redo' : 'Undo';
+  say($('#msg'), undone ? 'back to what you had before.' : 'put back.');
+});
 
 function edited() {
   render();
   // The last build no longer matches the code.
   built = null;
   $('#after').hidden = true;
+  keepDraft();
 }
 
 area.addEventListener('input', edited);
@@ -88,60 +122,7 @@ area.addEventListener('keydown', (e) => {
 
 // ---- Python
 
-const PY = `
-import sys, io, json, base64, contextlib, plistlib, traceback
-sys.path[:0] = ["/uf", "/uf/tools"]
-import unqforge
 
-def forge_build(code):
-    made = []
-    real = unqforge.sclib.SC.__init__
-    def init(self, *a, **k):
-        real(self, *a, **k)
-        made.append(self)
-    out = io.StringIO()
-    unqforge.sclib.SC.__init__ = init
-    sys.argv = ["shortcut.py"]
-    ns = {"__name__": "__main__"}
-    try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            exec(compile(code, "shortcut.py", "exec"), ns)
-        sc = ns.get("s") if ns.get("s") in made else (made[-1] if made else None)
-        if sc is None:
-            return json.dumps({"error": "no shortcut found: start with s = SC()"})
-        if not sc.acts:
-            return json.dumps({"error": "the shortcut is empty: add at least one action"})
-        data = unqforge.sclib.write_plist(sc.plist(), "/tmp/out.plist")
-        return json.dumps({"plist": base64.b64encode(data).decode(), "actions": len(sc.acts), "out": out.getvalue()})
-    except SyntaxError as e:
-        return json.dumps({"error": "line %s: %s: %s" % (e.lineno, type(e).__name__, e.msg)})
-    except BaseException as e:
-        lines = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == "shortcut.py"]
-        where = "line %d: " % lines[-1] if lines else ""
-        return json.dumps({"error": "%s%s: %s" % (where, type(e).__name__, e)})
-    finally:
-        unqforge.sclib.SC.__init__ = real
-
-def forge_decompile(b64):
-    data = base64.b64decode(b64)
-    if data[:4] == b"AEA1":
-        return json.dumps({"error": "this .shortcut file is signed, so it can't be read directly. In Shortcuts, share the shortcut as an iCloud link and paste that link here."})
-    try:
-        pl = plistlib.loads(data)
-        acts = pl["WFWorkflowActions"]
-    except Exception:
-        return json.dumps({"error": "that isn't a shortcut file"})
-    try:
-        import topython
-        code = topython.Gen(acts).run(pl)
-        # The app saves the file itself, so drop the script's own ending.
-        code = code.rsplit("import sys\\ns.dump(", 1)[0].rstrip() + "\\n"
-        return json.dumps({"code": code, "actions": len(acts)})
-    except Exception as e:
-        return json.dumps({"error": "couldn't decompile it: %s: %s" % (type(e).__name__, e)})
-`;
-
-let py = null;
 let built = null;
 
 function status(text, kind = '') {
@@ -156,37 +137,75 @@ function say(el, text, kind = '') {
 
 const reason = (e) => String((e && e.message) || e);
 const plural = (n) => `${n} action${n === 1 ? '' : 's'}`;
-// Lets the page show "building" before Python takes over the thread.
-const paint = () => new Promise((done) => setTimeout(done, 40));
 
-async function start() {
+let worker = null;
+let ready = false;
+let running = null; // the answer the page is waiting for: { done, fail }
+
+function start() {
+  ready = false;
   status('loading', 'busy');
-  try {
-    const p = await loadPyodide({ indexURL: new URL('pyodide/', location.href).href });
-    const zip = await (await fetch('unqforge.zip')).arrayBuffer();
-    p.FS.mkdirTree('/uf');
-    p.unpackArchive(zip, 'zip', { extractDir: '/uf' });
-    p.runPython(PY);
-    // topython.py changes the working folder when it's first imported.
-    p.runPython('import os; sys.argv = ["x"]; import topython; os.chdir("/tmp")');
-    py = p;
-    status('ready');
-    $('#do-build').disabled = false;
-    $('#do-decompile').disabled = false;
-  } catch (e) {
+  const w = new Worker('python-worker.js', { type: 'module' });
+  worker = w;
+  const failed = (why) => {
     status('failed', 'bad');
-    say($('#msg'), `Python didn't start: ${reason(e)}`, 'bad');
+    say($('#msg'), `Python didn't start: ${why}`, 'bad');
+  };
+  w.onmessage = ({ data }) => {
+    if (w !== worker) { return; }
+    if (data.ready) {
+      ready = true;
+      status('ready');
+      $('#do-build').disabled = false;
+      $('#do-decompile').disabled = false;
+    } else if (data.failed) {
+      failed(data.failed);
+    } else if (running) {
+      running.done(data.result);
+    }
+  };
+  w.onerror = (e) => {
+    if (w !== worker) { return; }
+    const why = e.message || 'unknown error';
+    if (running) { running.fail(new Error(why)); } else if (!ready) { failed(why); }
+  };
+}
+
+// Runs a Python function. Its button turns into Stop if that takes a moment.
+async function call(button, name, arg) {
+  const label = button.textContent;
+  const slow = setTimeout(() => { button.textContent = 'Stop'; button.disabled = false; }, 400);
+  button.disabled = true;
+  try {
+    return await new Promise((done, fail) => {
+      running = { done, fail };
+      worker.postMessage({ name, arg });
+    });
+  } finally {
+    clearTimeout(slow);
+    running = null;
+    button.textContent = label;
+    button.disabled = !ready;
   }
 }
 
-function call(name, arg) {
-  const fn = py.globals.get(name);
-  try {
-    return JSON.parse(fn(arg));
-  } finally {
-    fn.destroy();
-  }
+// Python can't be interrupted from outside, so end it and start a fresh one.
+function stop() {
+  worker.terminate();
+  const { fail } = running;
+  start();
+  $('#do-build').disabled = true;
+  $('#do-decompile').disabled = true;
+  fail(new Error('stopped. Python is restarting.'));
 }
+
+const ask = (button, action) => button.addEventListener('click', () => {
+  if (running) {
+    if (button.textContent === 'Stop') { stop(); }
+  } else {
+    action();
+  }
+});
 
 // ---- Build tab
 
@@ -198,11 +217,22 @@ async function build() {
   $('#after').hidden = true;
   status('building', 'busy');
   say($('#msg'), 'building...');
-  await paint();
-  const r = call('forge_build', area.value);
-  status('ready');
+  const made = current();
+  let r;
+  try {
+    r = await call($('#do-build'), 'forge_build', made.code);
+    status('ready');
+  } catch (e) {
+    r = { error: reason(e) };
+  }
   if (r.error) {
     say($('#msg'), r.error, 'bad');
+    return;
+  }
+  keepBuild(made, r.actions);
+  // Edited or replaced while it was building: that result is out of date.
+  if (area.value !== made.code) {
+    say($('#msg'), 'the code changed while it was building. Tap Build again.');
     return;
   }
   built = r.plist;
@@ -226,7 +256,7 @@ async function sign() {
   status('ready');
 }
 
-$('#do-build').addEventListener('click', build);
+ask($('#do-build'), build);
 $('#get-shortcut').addEventListener('click', sign);
 $('#get-plist').addEventListener('click', () => native('share', { name: `${fileName()}.plist`, data: built }));
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); } });
@@ -241,29 +271,27 @@ async function decompile(getData) {
   say(msg, 'reading...');
   try {
     const { data, name } = await getData();
-    await paint();
-    const r = call('forge_decompile', data);
+    const r = await call(button, 'forge_decompile', data);
     if (r.error) { throw new Error(r.error); }
-    setCode(r.code);
-    if (name) { $('#name').value = name; }
+    replaceWith({ code: r.code, name: name || 'My Shortcut', id: null });
     say(msg, 'Turns a shortcut back into Python you can edit and rebuild.');
     say($('#msg'), `decompiled ${plural(r.actions)}. Edit the code, then Build.`, 'ok');
     show('build');
   } catch (e) {
     say(msg, reason(e), 'bad');
   }
-  button.disabled = false;
-  status('ready');
+  button.disabled = !ready;
+  if (ready) { status('ready'); }
 }
 
-$('#do-decompile').addEventListener('click', () => {
+ask($('#do-decompile'), () => {
   $('#link').blur();
   decompile(() => native('icloud', { link: $('#link').value }));
 });
 $('#pick').addEventListener('click', () => $('#file').click());
 $('#file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
-  if (!file || !py) { return; }
+  if (!file || !ready || running) { return; }
   await decompile(async () => {
     const url = await new Promise((done, fail) => {
       const reader = new FileReader();
@@ -276,19 +304,126 @@ $('#file').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
+// ---- Kept on the phone: the open code (draft) and the Saved list.
+
+let saved = [];
+let draftTimer = null;
+let loaded = false;
+let listLocked = false;
+
+const write = (name, value) => native('write', { name, text: JSON.stringify(value) })
+  .catch((e) => say($('#msg'), `couldn't save on this phone: ${reason(e)}`, 'bad'));
+
+function writeDraft() {
+  clearTimeout(draftTimer);
+  draftTimer = null;
+  write('draft', current());
+}
+
+function keepDraft() {
+  if (!loaded) { return; }
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(writeDraft, 400);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && draftTimer) { writeDraft(); }
+});
+
+function keepBuild({ code, name, id }, actions) {
+  if (listLocked) { return; }
+  const entry = saved.find((s) => s.id === id) || saved.find((s) => s.code === code && s.name === name);
+  const next = { id: entry ? entry.id : crypto.randomUUID(), code, name, actions, date: Date.now() };
+  saved = [next, ...saved.filter((s) => s !== entry)];
+  if (area.value === code) { openId = next.id; }
+  write('saved', saved);
+  writeDraft();
+  listSaved();
+}
+
+function listSaved() {
+  const list = $('#list');
+  list.textContent = '';
+  $('#none').hidden = saved.length > 0;
+  for (const s of saved) {
+    const row = $('#row').content.cloneNode(true).firstElementChild;
+    const date = new Date(s.date).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    row.querySelector('b').textContent = s.name || 'My Shortcut';
+    row.querySelector('small').textContent = `${plural(s.actions)} · ${date}`;
+    const note = s.code.match(/^\s*#\s*(.+)$/m);
+    // Decompiled code numbers its actions ("# 0 openurl"); that says nothing here.
+    row.querySelector('em').textContent = note && !/^\d+ [\w.]+$/.test(note[1]) ? note[1] : '';
+    row.querySelector('.open').addEventListener('click', () => {
+      replaceWith({ code: s.code, name: s.name, id: s.id });
+      say($('#msg'), 'opened. Tap Build to sign it again.');
+      show('build');
+    });
+    const remove = row.querySelector('.delete');
+    remove.setAttribute('aria-label', `Delete ${s.name}`);
+    remove.addEventListener('click', () => {
+      if (!remove.classList.contains('sure')) {
+        remove.classList.add('sure');
+        remove.textContent = 'Sure?';
+        setTimeout(() => { remove.classList.remove('sure'); remove.textContent = 'Delete'; }, 3000);
+        return;
+      }
+      saved = saved.filter((x) => x !== s);
+      if (openId === s.id) { openId = null; }
+      write('saved', saved);
+      listSaved();
+    });
+    list.append(row);
+  }
+}
+
+$('#name').addEventListener('input', () => {
+  const entry = saved.find((s) => s.id === openId);
+  if (entry) {
+    entry.name = $('#name').value;
+    listSaved();
+    clearTimeout(renameTimer);
+    renameTimer = setTimeout(() => write('saved', saved), 400);
+  }
+  keepDraft();
+});
+let renameTimer = null;
+
+async function restore() {
+  const read = async (name) => {
+    const text = await native('read', { name });
+    return typeof text === 'string' && text ? JSON.parse(text) : null;
+  };
+  try {
+    const draft = await read('draft');
+    if (draft && typeof draft.code === 'string') { put(draft); }
+  } catch { /* start with the sample */ }
+  try {
+    saved = (await read('saved')) || [];
+  } catch (e) {
+    // Leave the file alone rather than write a new, empty list over it.
+    listLocked = true;
+    $('#none').textContent = `Couldn't read your saved shortcuts: ${reason(e)}`;
+  }
+  loaded = true;
+  listSaved();
+}
+
 // ---- Tabs and pages
 
 let tab = 'build';
+const showPaste = () => native('paste', { show: !PAGES[location.hash] && tab !== 'saved' });
 
 function show(name) {
   tab = name;
-  for (const t of ['build', 'decompile']) {
+  for (const t of ['build', 'decompile', 'saved']) {
     $(`#${t}`).hidden = t !== name;
     $(`#tab-${t}`).setAttribute('aria-selected', String(t === name));
   }
+  showPaste();
 }
 $('#tab-build').addEventListener('click', () => show('build'));
 $('#tab-decompile').addEventListener('click', () => show('decompile'));
+$('#tab-saved').addEventListener('click', () => show('saved'));
 
 const SHOWCASE = `# Showcase
 
@@ -317,7 +452,7 @@ let homeScroll = 0;
 
 async function route() {
   const page = PAGES[location.hash];
-  native('paste', { show: !page });
+  showPaste();
   if (!page) {
     const wasPage = $('#home').hidden;
     $('#home').hidden = false;
@@ -380,10 +515,10 @@ window.forgePaste = (value) => {
     $('#link').value = value.trim();
     return 'link';
   }
-  // Code copied from a chat can bring its ``` fence along.
+  // Code copied from a chat can bring its ``` fence and odd spaces along.
   const fenced = value.match(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/);
-  setCode(fenced ? fenced[1] : value);
-  say($('#msg'), 'pasted. Tap Build to check it.');
+  replaceWith({ code: cleaned(fenced ? fenced[1] : value), name: $('#name').value, id: null });
+  say($('#msg'), 'pasted. Tap Build to check it, or Undo to go back.');
   return 'code';
 };
 
@@ -392,3 +527,4 @@ render();
 native('version').then((v) => { $('#version').textContent = v; });
 route();
 start();
+restore();

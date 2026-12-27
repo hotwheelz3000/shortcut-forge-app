@@ -178,6 +178,10 @@ extension WebViewController: WKScriptMessageHandlerWithReply {
             return BuildInfo.label
         case "paste":
             pasteButton.isHidden = !request.show
+        case "read":
+            return try KeptFiles.read(request.name)
+        case "write":
+            try KeptFiles.write(request.text, to: request.name)
         case "copy":
             UIPasteboard.general.string = request.text
         case "share":

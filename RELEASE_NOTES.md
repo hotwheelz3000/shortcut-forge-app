@@ -1,6 +1,4 @@
-First version. The unqforge Shortcut builder as an app that doesn't need unqx.site:
-
-- Builds and checks your Python on the phone, with the real unqforge library
-- Signs with Shortcuty (free), then opens in Shortcuts
-- Decompiles a shortcut back into Python from its iCloud link or a .plist file
-- Guide, action reference and Build with AI included
+- The app reopens with the code you left in the editor
+- New Saved tab: every successful build is kept, to reopen or delete
+- Undo brings back the code that Paste replaced
+- Build turns into Stop when code runs long, so an endless loop can't freeze the app
