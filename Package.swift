@@ -30,7 +30,7 @@ let rustTargets: [Target] = hasRust ? [
 ] : []
 
 let package = Package(
-    name: "MyApp",
+    name: "ShortcutForge",
     defaultLocalization: "en",
     platforms: [
         .iOS(.v17),
@@ -40,8 +40,8 @@ let package = Package(
         // An xtool project should contain exactly one library product,
         // representing the main app.
         .library(
-            name: "MyApp",
-            targets: ["MyApp"]
+            name: "ShortcutForge",
+            targets: ["ShortcutForge"]
         ),
     ],
     dependencies: [
@@ -51,11 +51,13 @@ let package = Package(
     ],
     targets: rustTargets + [
         .target(
-            name: "MyApp",
+            name: "ShortcutForge",
             dependencies: hasRust ? ["AppCore"] : [],
             exclude: ["swiftgen.yml"],
             resources: [
                 .process("Resources"),
+                // Copied as is: the builder page, Python and unqforge.
+                .copy("Web"),
             ],
             plugins: [
                 .plugin(name: "SwiftGenPlugin", package: "SwiftGenPlugin"),

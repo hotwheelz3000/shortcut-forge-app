@@ -155,6 +155,13 @@ jobs:
       - name: Check injected JavaScript
         run: python3 scripts/check-js.py Sources
 
+      # Starts Python, builds, and decompiles in WebKit, the iPhone's web engine.
+      - name: Check the page
+        run: |
+          swiftc -swift-version 6 -o /tmp/check-page \
+            scripts/check-page/main.swift Sources/ShortcutForge/PageFiles.swift
+          /tmp/check-page Sources/ShortcutForge
+
       # Rust core (rust/), only when the app uses it. Cached, so later builds only
       # recompile what changed.
       - name: Cache Rust build
