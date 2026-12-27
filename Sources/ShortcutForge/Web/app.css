@@ -44,7 +44,15 @@ h1 { font: 800 56.5px/74px Shoulders, Impact, sans-serif; margin: 0; letter-spac
 
 .card { border: 1px solid var(--line); border-radius: 6px; background: var(--card); overflow: hidden; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 63px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
-#name { flex: 1; min-width: 0; height: 44px; background: none; border: 0; padding: 0; font-weight: 700; outline-offset: -2px; }
+/* The hidden copy of the name sizes the box, so the pencil sits right after it. */
+.namebox { flex: 1; min-width: 0; display: flex; align-items: center; }
+.namefit { display: inline-grid; min-width: 0; font-weight: 700; }
+.namefit > * { grid-area: 1 / 1; }
+.namefit span { visibility: hidden; white-space: pre; overflow: hidden; padding-right: 3px; min-width: 24px; }
+#rename { flex: none; width: 40px; height: 44px; padding: 0; background: none; border: 0; color: var(--dim); }
+#rename svg { display: block; width: 16px; height: 16px; margin-left: 7px; }
+#rename:active { color: var(--gold); }
+#name { width: 100%; min-width: 0; text-overflow: ellipsis; height: 44px; background: none; border: 0; padding: 0; font-weight: 700; outline-offset: -2px; }
 .title { font-weight: 700; }
 .gold { height: 41px; padding: 0 17px; font-weight: 700; font-size: 16px; color: #1e1a10; background: var(--gold); border: 1px solid #e8bb5d; border-radius: 4px; box-shadow: inset 0 -3px 0 #b88b35; }
 .gold:active { box-shadow: none; background: #c99837; }
@@ -115,3 +123,4 @@ article td, article th { border-bottom: 1px solid var(--line); padding: 8px 12px
 .open:active { background: #2b2a24; }
 .delete.sure { color: var(--red); border-color: var(--red); }
 #none { margin: 0; padding: 20px 16px; color: var(--muted); }
+#name:focus-visible { outline: 0; box-shadow: inset 0 -2px 0 var(--gold); }

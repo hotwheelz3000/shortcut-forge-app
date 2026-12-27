@@ -62,9 +62,16 @@ const cleaned = (text) => text.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
 let openId = null;
 const current = () => ({ code: area.value, name: $('#name').value, id: openId });
 
+const NO_NAME = 'My Shortcut';
+
+function fitName() {
+  $('.namefit span').textContent = $('#name').value;
+}
+
 function put({ code, name, id }) {
   area.value = code;
   $('#name').value = name;
+  fitName();
   openId = id;
   $('#editor').scrollTo(0, 0);
   edited();
@@ -76,10 +83,7 @@ let other = null;
 
 function replaceWith(next) {
   const before = current();
-  if (before.code === next.code) {
-    put(next);
-    return;
-  }
+  if (before.code === next.code && next.id === null) { return; }
   other = before;
   put(next);
   const undo = $('#undo');
@@ -209,7 +213,7 @@ const ask = (button, action) => button.addEventListener('click', () => {
 
 // ---- Build tab
 
-const fileName = () => $('#name').value.trim().replace(/[\/\\:*?"<>|\n]/g, ' ').trim() || 'My Shortcut';
+const fileName = () => $('#name').value.trim().replace(/[\/\\:*?"<>|\n]/g, ' ').trim() || NO_NAME;
 
 async function build() {
   area.blur();
@@ -260,6 +264,18 @@ ask($('#do-build'), build);
 $('#get-shortcut').addEventListener('click', sign);
 $('#get-plist').addEventListener('click', () => native('share', { name: `${fileName()}.plist`, data: built }));
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.target.blur(); } });
+// The pencil selects the old name, so typing replaces it.
+$('#rename').addEventListener('click', () => {
+  const name = $('#name');
+  name.focus();
+  name.setSelectionRange(0, name.value.length);
+});
+$('#name').addEventListener('blur', () => {
+  if (!$('#name').value.trim()) {
+    $('#name').value = NO_NAME;
+    $('#name').dispatchEvent(new Event('input'));
+  }
+});
 
 // ---- Decompile tab
 
@@ -273,7 +289,7 @@ async function decompile(getData) {
     const { data, name } = await getData();
     const r = await call(button, 'forge_decompile', data);
     if (r.error) { throw new Error(r.error); }
-    replaceWith({ code: r.code, name: name || 'My Shortcut', id: null });
+    replaceWith({ code: r.code, name: name || NO_NAME, id: null });
     say(msg, 'Turns a shortcut back into Python you can edit and rebuild.');
     say($('#msg'), `decompiled ${plural(r.actions)}. Edit the code, then Build.`, 'ok');
     show('build');
@@ -348,7 +364,7 @@ function listSaved() {
   for (const s of saved) {
     const row = $('#row').content.cloneNode(true).firstElementChild;
     const date = new Date(s.date).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    row.querySelector('b').textContent = s.name || 'My Shortcut';
+    row.querySelector('b').textContent = s.name || NO_NAME;
     row.querySelector('small').textContent = `${plural(s.actions)} · ${date}`;
     const note = s.code.match(/^\s*#\s*(.+)$/m);
     // Decompiled code numbers its actions ("# 0 openurl"); that says nothing here.
@@ -377,6 +393,7 @@ function listSaved() {
 }
 
 $('#name').addEventListener('input', () => {
+  fitName();
   const entry = saved.find((s) => s.id === openId);
   if (entry) {
     entry.name = $('#name').value;
@@ -517,7 +534,7 @@ window.forgePaste = (value) => {
   }
   // Code copied from a chat can bring its ``` fence and odd spaces along.
   const fenced = value.match(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/);
-  replaceWith({ code: cleaned(fenced ? fenced[1] : value), name: $('#name').value, id: null });
+  replaceWith({ code: cleaned(fenced ? fenced[1] : value), name: NO_NAME, id: null });
   say($('#msg'), 'pasted. Tap Build to check it, or Undo to go back.');
   return 'code';
 };

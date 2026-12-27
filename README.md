@@ -6,6 +6,7 @@ An iPhone app that turns Python into iOS Shortcuts, with the same screen as the 
 - **Sign & download .shortcut:** signs the shortcut with [Shortcuty](https://sign.shortcuty.app/) (free, no key), then opens the share sheet so you can pick Shortcuts. The shortcut is uploaded to Shortcuty, so keep passwords out of the code.
 - **Download .plist:** the unsigned file.
 - **Decompile:** turns a shortcut back into Python, from its iCloud link or a .plist file. Signed .shortcut files can't be read directly; use the iCloud link.
+- **Name:** tap it, or the pencil, to rename the shortcut. It's used for the file and the Saved list. Pasting new code starts again as "My Shortcut".
 - **Saved:** every successful build is kept on the phone, to reopen or delete. The open code is kept too, so the app reopens where you left off.
 - **Paste button:** replaces the code in the editor with what you copied. **Undo** brings the old code back.
 - **Stop:** Build turns into Stop when code runs long, so an endless loop can't freeze the app.

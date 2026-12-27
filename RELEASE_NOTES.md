@@ -1,4 +1,2 @@
-- The app reopens with the code you left in the editor
-- New Saved tab: every successful build is kept, to reopen or delete
-- Undo brings back the code that Paste replaced
-- Build turns into Stop when code runs long, so an endless loop can't freeze the app
+- A pencil next to the shortcut's name: tap it and type a new one
+- Pasting new code starts with a fresh name instead of keeping the last one
